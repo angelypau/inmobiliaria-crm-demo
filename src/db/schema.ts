@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 import type {
   OperationType,
   PropertyType,
@@ -132,7 +132,7 @@ export const leads = sqliteTable("leads", {
   updatedAt: integer("updated_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [index("leads_stage_id_idx").on(t.stageId)]);
 
 export const leadEvents = sqliteTable("lead_events", {
   id: text("id")
@@ -169,7 +169,7 @@ export const visits = sqliteTable("visits", {
   updatedAt: integer("updated_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [index("visits_scheduled_at_idx").on(t.scheduledAt)]);
 
 // Snapshot de comisión: si el % pactado con el propietario cambia después,
 // los cierres históricos no se recalculan (igual que el snapshot de precio
@@ -198,7 +198,7 @@ export const deals = sqliteTable("deals", {
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, (t) => [index("deals_closed_at_idx").on(t.closedAt)]);
 
 export const crmSettings = sqliteTable("crm_settings", {
   key: text("key").primaryKey(),

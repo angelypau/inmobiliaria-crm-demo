@@ -14,15 +14,34 @@ export async function GET(req: NextRequest) {
 
   const pattern = `%${q}%`;
 
-  const propertyRows = (
-    await db
+  // Las 3 búsquedas son independientes: en paralelo. Esta ruta se dispara por
+  // cada tecla (comando de búsqueda), así que cada viaje de red en secuencia
+  // se nota directamente en la latencia.
+  const [propertyRows, leadRows, ownerRows] = await Promise.all([
+    db
       .select({ id: properties.id, title: properties.title, city: properties.city, priceCents: properties.priceCents })
       .from(properties)
       .where(or(like(properties.title, pattern), like(properties.city, pattern), like(properties.address, pattern)))
       .orderBy(desc(properties.createdAt))
       .limit(MAX_RESULTS)
-      .all()
-  ).map((r) => ({
+      .all(),
+    db
+      .select({ id: leads.id, name: leads.fullName, phone: leads.phone, email: leads.email })
+      .from(leads)
+      .where(or(like(leads.fullName, pattern), like(leads.phone, pattern), like(leads.email, pattern)))
+      .orderBy(desc(leads.createdAt))
+      .limit(MAX_RESULTS)
+      .all(),
+    db
+      .select({ id: owners.id, name: owners.fullName, phone: owners.phone, email: owners.email })
+      .from(owners)
+      .where(or(like(owners.fullName, pattern), like(owners.phone, pattern), like(owners.email, pattern)))
+      .orderBy(desc(owners.createdAt))
+      .limit(MAX_RESULTS)
+      .all(),
+  ]);
+
+  const propertyResults = propertyRows.map((r) => ({
     id: r.id,
     name: r.title,
     sub: `${r.city} · ${formatCurrency(r.priceCents)}`,
@@ -30,15 +49,7 @@ export async function GET(req: NextRequest) {
     href: `/propiedades/${r.id}`,
   }));
 
-  const leadRows = (
-    await db
-      .select({ id: leads.id, name: leads.fullName, phone: leads.phone, email: leads.email })
-      .from(leads)
-      .where(or(like(leads.fullName, pattern), like(leads.phone, pattern), like(leads.email, pattern)))
-      .orderBy(desc(leads.createdAt))
-      .limit(MAX_RESULTS)
-      .all()
-  ).map((r) => ({
+  const leadResults = leadRows.map((r) => ({
     id: r.id,
     name: r.name,
     sub: r.phone || r.email || "",
@@ -46,15 +57,7 @@ export async function GET(req: NextRequest) {
     href: `/leads/${r.id}`,
   }));
 
-  const ownerRows = (
-    await db
-      .select({ id: owners.id, name: owners.fullName, phone: owners.phone, email: owners.email })
-      .from(owners)
-      .where(or(like(owners.fullName, pattern), like(owners.phone, pattern), like(owners.email, pattern)))
-      .orderBy(desc(owners.createdAt))
-      .limit(MAX_RESULTS)
-      .all()
-  ).map((r) => ({
+  const ownerResults = ownerRows.map((r) => ({
     id: r.id,
     name: r.name,
     sub: r.phone || r.email || "",
@@ -63,8 +66,8 @@ export async function GET(req: NextRequest) {
   }));
 
   return Response.json({
-    properties: propertyRows,
-    leads: leadRows,
-    owners: ownerRows,
+    properties: propertyResults,
+    leads: leadResults,
+    owners: ownerResults,
   });
 }

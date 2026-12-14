@@ -53,19 +53,30 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
 
 export async function getCommissionByMonth(months: number): Promise<Array<{ month: string; commissionCents: number }>> {
   const now = new Date();
-  const result: Array<{ month: string; commissionCents: number }> = [];
+  const rangeStart = new Date(now.getFullYear(), now.getMonth() - (months - 1), 1);
+  const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
 
+  // Una sola query para todo el rango y agregación por mes local en memoria.
+  // Antes había una query por mes (12 viajes de red contra Turso por carga
+  // del dashboard).
+  const rows = await db.all<{ closedAt: number; amount: number }>(sql`
+    SELECT closed_at as closedAt, commission_amount_cents as amount
+    FROM deals
+    WHERE closed_at >= ${toEpoch(rangeStart)} AND closed_at < ${toEpoch(rangeEnd)}
+  `);
+
+  const totalsByMonth = new Map<string, number>();
+  for (const row of rows) {
+    const closed = new Date(row.closedAt * 1000);
+    const label = `${closed.getFullYear()}-${String(closed.getMonth() + 1).padStart(2, "0")}`;
+    totalsByMonth.set(label, (totalsByMonth.get(label) ?? 0) + row.amount);
+  }
+
+  const result: Array<{ month: string; commissionCents: number }> = [];
   for (let i = months - 1; i >= 0; i--) {
     const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
     const label = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, "0")}`;
-
-    const row = await db.get<{ total: number | null }>(sql`
-      SELECT SUM(commission_amount_cents) as total FROM deals
-      WHERE closed_at >= ${toEpoch(monthStart)} AND closed_at < ${toEpoch(monthEnd)}
-    `);
-
-    result.push({ month: label, commissionCents: row?.total ?? 0 });
+    result.push({ month: label, commissionCents: totalsByMonth.get(label) ?? 0 });
   }
 
   return result;
@@ -105,30 +116,32 @@ export async function getAttentionItems(): Promise<AttentionItems> {
   todayEnd.setDate(todayEnd.getDate() + 1);
   const fourteenDaysAgo = now - 14 * 86400;
 
-  const nextVisit = await db.get<{ leadName: string; propertyTitle: string; scheduledAt: number }>(sql`
-    SELECT l.full_name as leadName, p.title as propertyTitle, v.scheduled_at as scheduledAt
-    FROM visits v
-    JOIN leads l ON l.id = v.lead_id
-    JOIN properties p ON p.id = v.property_id
-    WHERE v.status = 'agendada' AND v.scheduled_at >= ${now}
-    ORDER BY v.scheduled_at ASC
-    LIMIT 1
-  `);
-
-  const visitsRemainingToday = (await db.get<{ n: number }>(sql`
-    SELECT COUNT(*) as n FROM visits
-    WHERE status = 'agendada' AND scheduled_at >= ${now} AND scheduled_at < ${toEpoch(todayEnd)}
-  `))!.n;
-
-  const leadsWithoutContactOver14Days = (await db.get<{ n: number }>(sql`
-    SELECT COUNT(*) as n FROM leads
-    WHERE (last_contact_at IS NULL OR last_contact_at < ${fourteenDaysAgo})
-      AND stage_id NOT IN (SELECT id FROM pipeline_stages WHERE is_won = 1 OR is_lost = 1)
-  `))!.n;
+  // Las 3 consultas son independientes: van en paralelo (contra BD remota,
+  // cada query en secuencia suma un viaje de red).
+  const [nextVisit, visitsRow, leadsRow] = await Promise.all([
+    db.get<{ leadName: string; propertyTitle: string; scheduledAt: number }>(sql`
+      SELECT l.full_name as leadName, p.title as propertyTitle, v.scheduled_at as scheduledAt
+      FROM visits v
+      JOIN leads l ON l.id = v.lead_id
+      JOIN properties p ON p.id = v.property_id
+      WHERE v.status = 'agendada' AND v.scheduled_at >= ${now}
+      ORDER BY v.scheduled_at ASC
+      LIMIT 1
+    `),
+    db.get<{ n: number }>(sql`
+      SELECT COUNT(*) as n FROM visits
+      WHERE status = 'agendada' AND scheduled_at >= ${now} AND scheduled_at < ${toEpoch(todayEnd)}
+    `),
+    db.get<{ n: number }>(sql`
+      SELECT COUNT(*) as n FROM leads
+      WHERE (last_contact_at IS NULL OR last_contact_at < ${fourteenDaysAgo})
+        AND stage_id NOT IN (SELECT id FROM pipeline_stages WHERE is_won = 1 OR is_lost = 1)
+    `),
+  ]);
 
   return {
     nextVisit: nextVisit ?? null,
-    visitsRemainingToday,
-    leadsWithoutContactOver14Days,
+    visitsRemainingToday: visitsRow!.n,
+    leadsWithoutContactOver14Days: leadsRow!.n,
   };
 }

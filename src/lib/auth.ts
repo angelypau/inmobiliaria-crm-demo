@@ -6,10 +6,23 @@ export interface SessionData {
   loggedInAt: number;
 }
 
-const sessionSecret = process.env.SESSION_SECRET;
+function resolveSessionPassword(): string {
+  const secret = process.env.SESSION_SECRET;
+  if (secret) return secret;
+
+  // En desarrollo vale un secreto de ejemplo. En producción fallamos al
+  // arrancar: con un secreto conocido (y público en GitHub), cualquiera
+  // podría forjarse una cookie de sesión válida.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "SESSION_SECRET no está configurada — es obligatoria en producción (Vercel)."
+    );
+  }
+  return "dev-only-insecure-secret-change-me-0123456789";
+}
 
 export const sessionOptions: SessionOptions = {
-  password: sessionSecret ?? "dev-only-insecure-secret-change-me-0123456789",
+  password: resolveSessionPassword(),
   cookieName: "inmobiliaria_crm_session",
   cookieOptions: {
     httpOnly: true,
